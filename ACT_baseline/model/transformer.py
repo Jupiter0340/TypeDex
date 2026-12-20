@@ -299,9 +299,9 @@ class Transformer(nn.Module):
 
         # 处理位置编码与动作查询
         batch_size = src.size(0)
-        query_embed = query_embed.unsqueeze(0).expand(batch_size)
-        additional_pos_embed = additional_pos_embed.unsqueeze(0).expand(batch_size)
-        pos_embed = pos_embed.unsqueeze(0).expand(batch_size)
+        query_embed = query_embed.unsqueeze(0).expand(batch_size,-1,-1)# -1表示对应的维度不变
+        additional_pos_embed = additional_pos_embed.unsqueeze(0).expand(batch_size,-1,-1)
+        pos_embed = pos_embed.expand(batch_size,-1,-1)
         # 拼接位置编码，保持与 src 相同的排列顺序
         pos_embed = torch.cat([additional_pos_embed,pos_embed],dim=1)
 
@@ -311,12 +311,50 @@ class Transformer(nn.Module):
         #
         hs = self.decoder(tgt,memory,mask,pos_embed,query_embed,self.return_intermediate_dec)
 
+        return hs
 
 
+def test_transformer_forward() -> None:
+    """用单摄像头的模拟特征检查完整 Transformer 的输出形状和数值。"""
+    torch.manual_seed(42)
+    model = Transformer()
+    # 调用该函数使得Dropout层停止随机失活，减少随机性的影响
+    model.eval()
 
+    batch_size = 2
+    chunk_size = 100
+    d_model = model.d_model
+    # 模拟视觉特征输入
+    src = torch.randn(batch_size, d_model, 15, 20)
+    # 模拟动作查询
+    query_embed = torch.randn(chunk_size, d_model)
+    # 模拟图像位置编码
+    pos_embed = torch.randn(1, d_model, 15, 20)
+    # z
+    latent_input = torch.randn(batch_size, d_model)
+    # 关节感知输入
+    proprio_input = torch.randn(batch_size, d_model)
+    # 额外的位置编码
+    additional_pos_embed = torch.randn(2, d_model)
 
+    # 所有视觉位置和两个附加位置都有效，无需屏蔽。
+    with torch.no_grad():
+        hs = model(
+            src=src,
+            query_embed=query_embed,
+            pos_embed=pos_embed,
+            latent_input=latent_input,
+            proprio_input=proprio_input,
+            additional_pos_embed=additional_pos_embed,
+            mask=None,
+        )
 
-
+    expected_shape = (7, batch_size, chunk_size, d_model)
+    print("Transformer 输出形状", hs.shape)
+    print("是否存在 NaN", torch.isnan(hs).any().item())
+    # assert:断言
+    assert hs.shape == expected_shape, f"预期形状 {expected_shape}，实际形状 {hs.shape}"
+    assert torch.isfinite(hs).all().item(), "Transformer 输出含有 NaN 或无穷大"
 
 
 # 测试
@@ -349,4 +387,6 @@ if __name__ == '__main__':
         if param.grad is not None:
             print(name,param.grad.norm().item())
         #这里打印出来的k_bias接近为0，这是正确的，因为softmax具有平移不变性，QKt决定了他的偏置对于网络没有影响
+
+    test_transformer_forward()
 
